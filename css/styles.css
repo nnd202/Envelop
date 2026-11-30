@@ -260,3 +260,10 @@ body.fige { overflow: hidden; }
 .touche { height: 62px; border: 0; border-radius: 18px; background: #f1f6f8; font-size: 1.6rem; font-weight: 600; color: var(--nuit); }
 .touche:active { background: #d9eef0; }
 .touche.effacer { background: none; font-size: 1.3rem; color: var(--texte-doux); }
+
+/* Stock : précisions sous un libellé, récapitulatif de la vérification avec la banque */
+.synthese-ligne small { display: block; font-size: 0.75rem; color: var(--texte-pale); font-weight: 400; margin-top: 1px; }
+.recap { margin-top: 10px; padding: 10px 12px; border-radius: 12px; background: #f1f8f8; }
+.recap-titre { font-size: 0.78rem; font-weight: 650; color: var(--texte-doux); margin-bottom: 2px; }
+.recap .synthese-ligne { padding: 4px 0; font-size: 0.9rem; }
+.calcul-stock { padding: 4px 12px 6px; margin: 0 0 14px; border-radius: 12px; background: #f1f8f8; }

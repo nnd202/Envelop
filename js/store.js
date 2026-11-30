@@ -340,11 +340,12 @@ export function terminerCorrection(valider) {
 // --- Bases ---------------------------------------------------------------------
 
 // stock : tout l'argent disponible au départ, tous comptes confondus. Il commence dans le Surplus.
-export function creerBase({ nom, icone, mois, stock = 0, differe = 0 }) {
+export function creerBase({ nom, icone, mois, stock = 0, differe = 0, debitDiffere = false }) {
   const m = mois || moisDe(new Date());
   const b = { id: uid(), nom, icone: icone || '💶', mois: [m], enveloppes: [], plafonds: [], operations: [], controles: {}, notes: [] };
   b.enveloppes.push({ id: uid(), special: 'surplus', nom: 'Surplus', icone: '🫙', ordre: 0, creeeLe: m, noisetteDepart: stock - differe, flechee: false });
-  if (differe) b.dernierDiffere = differe;
+  b.debitDiffere = !!debitDiffere;
+  b.departDiffere = differe;
   modifier((e) => e.bases.push(b));
   return b;
 }
@@ -434,24 +435,6 @@ export function enregistrerOperation(b, op) {
   });
 }
 
-// Recalage du stock, à tout moment dans le mois en cours.
-// reel : total des comptes ; differe : achats carte déjà faits que la banque n'a pas encore prélevés.
-// L'écart avec le stock calculé est inscrit dans le Surplus (supprimable tant que le mois est en cours).
-export function recalerStock(b, { reel, differe = 0 }) {
-  const m = moisCourant(b);
-  const calcule = C.calculMois(b, m).stock;
-  const ecart = reel - differe - calcule;
-  modifier(() => {
-    b.dernierDiffere = differe;
-    if (!ecart) return;
-    b.operations.push({
-      id: uid(), mois: m, cible: C.surplusDe(b).id, date: dateDuJour(m), libelle: 'Recalage du stock',
-      montant: ecart, ecart: true, recalage: { reel, differe, calcule }, pause: false, recurrente: false,
-    });
-  });
-  return ecart;
-}
-
 // Supprimer une moitié de virement supprime l'autre.
 export function supprimerOperation(b, opId) {
   modifier(() => {
@@ -507,9 +490,23 @@ export function creerDemo() {
 
 // --- Bascule de mois -----------------------------------------------------------
 
+// Débit différé demandé à la bascule : carte active, ou dernière bascule après désactivation.
+export const avecDiffere = (b) => b.debitDiffere !== false || !!b.differeFinal;
+
+export function reglerDebitDiffere(b, actif) {
+  modifier(() => {
+    if (actif) { b.debitDiffere = true; delete b.differeFinal; }
+    else if (b.debitDiffere !== false) { b.debitDiffere = false; b.differeFinal = true; }
+  });
+}
+
 export function basculer(b, { stockReel = null, differe = 0 } = {}) {
   let suivant;
-  modifier(() => { suivant = BA.appliquer(b, { stockReel, differe }); });
+  modifier(() => {
+    suivant = BA.appliquer(b, { stockReel, differe });
+    if (stockReel != null) delete b.differeFinal;
+    delete b.dernierDiffere;
+  });
   return suivant;
 }
 

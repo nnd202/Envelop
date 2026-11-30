@@ -165,7 +165,6 @@ function vueMois(b, mois) {
   }
 
   const ligneS = (libelle, valeur, { signe = '', classe = '' } = {}) => `<div class="synthese-ligne ${classe}"><span>${libelle}</span><span>${/^0,00/.test(valeur) ? '' : signe}${valeur}</span></div>`;
-  const controlePrec = b.controles?.[C.moisPrecedent(m)];
   app.innerHTML = `
     <header class="entete">
       <a class="btn-icone" href="#/" aria-label="Mes budgets">${ICONES.bases}</a>
@@ -203,12 +202,12 @@ function vueMois(b, mois) {
         ${ligneS('Incompressibles', euros(r.incompressible), { signe: '− ' })}
         ${ligneS('Dépenses', euros(r.depenses), { signe: '− ' })}
         ${ligneS('Résultat', `<b class="${negClass(r.resultat)}">${euros(r.resultat, { signe: true })}</b>`, { classe: 'forte' })}
-        <h3 class="bloc-titre titre-action">Stock${passe ? '' : '<button class="mini" data-action="recaler">Recaler</button>'}</h3>
-        ${ligneS('Début du mois', euros(r.stockDebut))}
+        <h3 class="bloc-titre">Stock</h3>
+        ${ligneS(`Début du mois${origineDebut(b, m) ? `<small>${origineDebut(b, m)}</small>` : ''}`, euros(r.stockDebut))}
         ${ligneS('Résultat', euros(r.resultat, { signe: true }))}
-        ${r.ecart ? ligneS('Écart constaté', euros(r.ecart, { signe: true })) : ''}
+        ${r.ecart ? ligneS('Écart avec la banque', euros(r.ecart, { signe: true })) : ''}
         ${ligneS(passe ? '🌰 Fin du mois' : '🌰 En direct', `<span class="noisette${negClass(r.stock)}">${euros(r.stock)} ${fleche(r.stockTendance)}</span>`, { classe: 'forte' })}
-        ${controlePrec ? `<p class="aide" style="margin:6px 0 0">Contrôle de ${nomMois(C.moisPrecedent(m)).toLowerCase()} : ${controlePrec.ecart ? `écart de ${euros(controlePrec.ecart, { signe: true })}` : 'aucun écart'}${controlePrec.differe ? ` (débit différé de ${euros(controlePrec.differe)} déduit)` : ''}.</p>` : ''}
+        ${recapControle(b, m)}
       </div>
     </section>
     ${barre(b, passe ? '' : 'mois')}`;
@@ -258,8 +257,8 @@ function ligneOperation(b, o, modifiable) {
     titre = 'Recalage du stock';
     detail = `${jourCourt(o.date)} · comptes ${euros(o.recalage.reel)}${o.recalage.differe ? ` − en-cours ${euros(o.recalage.differe)}` : ''}`;
   } else if (o.ecart) {
-    titre = 'Écart constaté';
-    detail = `${jourCourt(o.date)} · contrôle du stock`;
+    titre = 'Écart avec la banque';
+    detail = `${jourCourt(o.date)} · stock réel − stock Envelop`;
   } else if (o.reprise) {
     detail = `${jourCourt(o.date)} · enveloppe supprimée`;
   }
@@ -627,12 +626,18 @@ function fenetreBase(b) {
     </div>
     ${nouvelle ? `<label class="champ"><span>Premier mois</span><input name="mois" type="month" value="${m}"></label>
       <label class="champ" data-champ="stock"><span>Combien as-tu en tout ? (tous comptes confondus)</span><input name="stock" inputmode="decimal" placeholder="0,00"></label>
-      <label class="champ" data-champ="differe"><span>${LIBELLE_DIFFERE}</span><input name="differe" inputmode="decimal" placeholder="0,00"></label>
-      <p class="aide">${AIDE_DIFFERE} Ce qui reste est ton stock de départ : il commence dans l'enveloppe Surplus ; tu en donneras une part à tes enveloppes en les créant.</p>` : ''}
+      <label class="coche"><input type="checkbox" name="dd"> J'ai une carte à débit différé</label>
+      <div data-bloc-dd hidden><label class="champ" data-champ="differe"><span>${LIBELLE_DIFFERE}</span><input name="differe" inputmode="decimal" placeholder="0,00"></label>
+      <p class="aide">${AIDE_DIFFERE}</p></div>
+      <p class="aide">Ton stock de départ (comptes − débit différé à venir) commence dans l'enveloppe Surplus ; tu en donneras une part à tes enveloppes en les créant.</p>`
+    : `<label class="coche"><input type="checkbox" name="dd" ${b.debitDiffere !== false ? 'checked' : ''}> J'ai une carte à débit différé</label>
+      <p class="aide">${b.differeFinal ? 'Désactivé : le débit différé te sera demandé une dernière fois à la prochaine bascule.' : 'Activé, la bascule demande le débit différé à venir.'}</p>`}
     <div class="actions">
       ${nouvelle ? '<button class="btn btn-second" data-action-f="annuler">Annuler</button>' : '<button class="btn btn-danger" data-action-f="supprimer">Supprimer</button>'}
       <button class="btn btn-principal" data-action-f="enregistrer">Enregistrer</button>
     </div>`, (f) => {
+    const caseDd = f.querySelector('[name=dd]');
+    caseDd.addEventListener('change', () => f.querySelector('[data-bloc-dd]')?.toggleAttribute('hidden', !caseDd.checked));
     f.addEventListener('click', async (ev) => {
       const a = ev.target.closest('[data-action-f]')?.dataset.actionF;
       if (a === 'annuler') return fermer();
@@ -652,13 +657,14 @@ function fenetreBase(b) {
       if (nouvelle) {
         const stock = C.lireMontant(f.querySelector('[name=stock]').value || '0');
         if (stock == null) { f.querySelector('[data-champ=stock]').classList.add('erreur'); return; }
-        const differe = C.lireMontant(f.querySelector('[name=differe]').value || '0');
+        const differe = caseDd.checked ? C.lireMontant(f.querySelector('[name=differe]').value || '0') : 0;
         if (differe == null) { f.querySelector('[data-champ=differe]').classList.add('erreur'); return; }
-        const nb = S.creerBase({ nom, icone, mois: f.querySelector('[name=mois]').value || m, stock, differe: Math.abs(differe) });
+        const nb = S.creerBase({ nom, icone, mois: f.querySelector('[name=mois]').value || m, stock, differe: Math.abs(differe), debitDiffere: caseDd.checked });
         fermer();
         aller(`#/b/${nb.id}`);
       } else {
         S.modifier(() => Object.assign(b, { nom, icone }));
+        if (caseDd.checked !== (b.debitDiffere !== false)) S.reglerDebitDiffere(b, caseDd.checked);
         fermer();
         route();
       }
@@ -694,71 +700,49 @@ function fenetreMenu(b) {
   });
 }
 
-// En-cours carte : ce que la banque prélèvera encore pour des achats déjà faits.
-const LIBELLE_DIFFERE = 'Dont achats carte pas encore prélevés (en-cours carte)';
-const AIDE_DIFFERE = 'Avec une carte à débit différé, ton solde n\'a pas encore baissé de tes derniers achats. Recopie le montant « en-cours carte » (ou « opérations à venir ») affiché par ta banque : Envelop le retire du solde avant de comparer. Ainsi le décalage de la banque ne compte plus.';
+// Débit différé à venir : ce que la banque prélèvera encore pour des achats carte déjà faits.
+const LIBELLE_DIFFERE = 'Débit différé à venir';
+const AIDE_DIFFERE = 'Achats carte déjà faits que ta banque n\'a pas encore prélevés : regarde « en-cours carte » ou « opérations à venir » dans ton appli bancaire. Ce montant change chaque mois.';
+const AIDE_DIFFERE_FINAL = 'Tu as désactivé le débit différé : indique une dernière fois ce que ta carte doit encore prélever (0 si c\'est déjà passé). Ensuite, cette case disparaîtra.';
 
 function verdictEcart(verdict, ecart, { apres }) {
   verdict.hidden = false;
   if (ecart === 0) {
     verdict.className = 'verdict ok';
-    verdict.innerHTML = '<b>Parfait.</b> Tes saisies reflètent exactement la réalité de tes comptes.';
+    verdict.innerHTML = '<b>Parfait.</b> Stock réel et stock Envelop sont identiques.';
   } else if (ecart > 0) {
     verdict.className = 'verdict plus';
-    verdict.innerHTML = `<b>Tu as ${euros(ecart)} de plus que prévu.</b> Un revenu ou un remboursement non saisi ? Ou des achats comptés deux fois (saisis ici et déjà retirés du solde) ? ${apres}`;
+    verdict.innerHTML = `<b>Ton stock réel dépasse le stock Envelop de ${euros(ecart)}.</b> Un revenu ou un remboursement non saisi ? Ou un débit différé à venir oublié ? ${apres}`;
   } else {
     verdict.className = 'verdict moins';
-    verdict.innerHTML = `<b>Il manque ${euros(-ecart)}.</b> Une dépense non saisie ? Ou un en-cours carte oublié ? ${apres}`;
+    verdict.innerHTML = `<b>Il manque ${euros(-ecart)} : ton stock réel est sous le stock Envelop.</b> Une dépense non saisie ? ${apres}`;
   }
 }
 
-// Recalage : vérifier le stock à tout moment et inscrire l'écart dans le Surplus.
-function fenetreRecalage(b) {
-  const m = S.moisCourant(b);
-  const calcule = C.calculMois(b, m).stock;
-  ouvrir(`
-    <h2>Recaler mon stock</h2>
-    <div class="synthese" style="padding:0">
-      <div class="synthese-ligne forte"><span>Stock calculé par Envelop</span><span>${euros(calcule)}</span></div>
-    </div>
-    <label class="champ" data-champ="reel" style="margin-top:16px"><span>Combien as-tu sur tes comptes en ce moment, tous comptes confondus ?</span><input name="reel" inputmode="decimal" placeholder="0,00" autocomplete="off"></label>
-    <label class="champ" data-champ="differe"><span>${LIBELLE_DIFFERE}</span><input name="differe" inputmode="decimal" placeholder="0,00" value="${enCentimesTexte(b.dernierDiffere || 0)}" autocomplete="off"></label>
-    <p class="aide" style="margin-top:-6px">${AIDE_DIFFERE}</p>
-    <div class="verdict" data-verdict hidden></div>
-    <div class="actions">
-      <button class="btn btn-second" data-b="annuler">Annuler</button>
-      <button class="btn btn-principal" data-b="valider" disabled>Recaler</button>
-    </div>`, (f) => {
-    const valider = f.querySelector('[data-b=valider]');
-    const verdict = f.querySelector('[data-verdict]');
-    const reel = f.querySelector('[name=reel]');
-    const differeInput = f.querySelector('[name=differe]');
-    let v = null;
-    let d = 0;
-    const maj = () => {
-      v = reel.value.trim() === '' ? null : C.lireMontant(reel.value);
-      const dd = differeInput.value.trim() === '' ? 0 : C.lireMontant(differeInput.value);
-      differeInput.closest('.champ').classList.toggle('erreur', dd == null);
-      d = Math.abs(dd ?? 0);
-      valider.disabled = v == null || dd == null;
-      if (valider.disabled) { verdict.hidden = true; return; }
-      const ecart = v - d - calcule;
-      verdictEcart(verdict, ecart, { apres: 'Tu peux corriger tes saisies d\'abord, ou recaler : l\'écart sera inscrit dans le Surplus et le stock sera juste à partir d\'aujourd\'hui.' });
-      valider.textContent = ecart ? 'Recaler' : 'OK';
-    };
-    reel.addEventListener('input', maj);
-    differeInput.addEventListener('input', maj);
-    setTimeout(() => reel.focus(), 60);
-    f.addEventListener('click', (ev) => {
-      const a = ev.target.closest('[data-b]')?.dataset.b;
-      if (a === 'annuler') return fermer();
-      if (a !== 'valider' || valider.disabled) return;
-      const ecart = S.recalerStock(b, { reel: v, differe: d });
-      fermer();
-      route();
-      toast(ecart ? `Stock recalé (${euros(ecart, { signe: true })} dans le Surplus).` : 'Stock vérifié : aucun écart.');
-    });
-  });
+// Nom du mois sans l'année, pour les précisions.
+const moisCourt = (m) => nomMois(m).toLowerCase().replace(/ \d{4}$/, '');
+
+// Récapitulatif de la vérification faite à la bascule du mois précédent.
+function recapControle(b, m) {
+  const prec = C.moisPrecedent(m);
+  const c = b.controles?.[prec];
+  if (!c) return '';
+  const ligne = (l, v, cl = '') => `<div class="synthese-ligne ${cl}"><span>${l}</span><span>${v}</span></div>`;
+  return `<div class="recap"><div class="recap-titre">Vérification de fin ${/^[aeiouy]/i.test(moisCourt(prec)) ? 'd\'' : 'de '}${moisCourt(prec)}</div>
+    ${ligne('Stock Envelop', euros(c.calcule))}
+    ${ligne(`Stock réel${c.differe ? `<small>comptes ${euros(c.reel)} − débit différé</small>` : ''}`, euros(c.reel - c.differe))}
+    ${ligne('Écart', c.ecart ? euros(c.ecart, { signe: true }) : '0,00 € ✓', 'forte')}
+    ${c.differe ? ligne('Débit différé à venir', euros(c.differe)) : ''}
+  </div>`;
+}
+
+// Précision sous « Début du mois » : d'où vient ce stock.
+function origineDebut(b, m) {
+  const prec = C.moisPrecedent(m);
+  const c = b.controles?.[prec];
+  if (c) return c.differe ? `débit différé de ${moisCourt(prec)} (${euros(c.differe)}) déjà retiré` : `vérifié avec ta banque fin ${moisCourt(prec)}`;
+  if (m === b.mois[0]) return b.departDiffere ? `débit différé à venir (${euros(b.departDiffere)}) déjà retiré` : '';
+  return `non vérifié avec ta banque fin ${moisCourt(prec)}`;
 }
 
 async function supprimerRecalage(b, o) {
@@ -774,16 +758,21 @@ async function supprimerRecalage(b, o) {
 function fenetreBascule(b) {
   const p = BA.preparer(b);
   const nbRec = p.recurrentes.length;
+  const dd = S.avecDiffere(b);
+  const ligne = (l, attr, v = '—', cl = '') => `<div class="synthese-ligne ${cl}"><span>${l}</span><span ${attr}>${v}</span></div>`;
   ouvrir(`
     <h2>Basculer vers ${nomMois(p.suivant)}</h2>
-    <div class="synthese" style="padding:0">
-      <div class="synthese-ligne"><span>Stock au début de ${nomMois(p.mois).toLowerCase()}</span><span>${euros(p.stockDebut)}</span></div>
-      <div class="synthese-ligne"><span>Résultat du mois</span><span class="${negClass(p.resultat)}">${euros(p.resultat, { signe: true })}</span></div>
-      <div class="synthese-ligne forte"><span>Stock calculé</span><span>${euros(p.stockCalcule)}</span></div>
+    <p class="aide" style="margin:0 0 14px">Avant de passer au mois suivant, compare le stock Envelop avec ta banque.</p>
+    <label class="champ" data-champ="reel"><span>Sur tes comptes aujourd'hui (courant + épargne)</span><input name="reel" inputmode="decimal" placeholder="0,00" autocomplete="off"></label>
+    ${dd ? `<label class="champ" data-champ="differe"><span>${b.debitDiffere === false ? 'Dernier débit différé à venir' : LIBELLE_DIFFERE}</span><input name="differe" inputmode="decimal" placeholder="0,00" autocomplete="off"></label>
+    <p class="aide">${b.debitDiffere === false ? AIDE_DIFFERE_FINAL : AIDE_DIFFERE}</p>` : ''}
+    <div class="synthese calcul-stock">
+      ${ligne('Sur tes comptes', 'data-v="comptes"')}
+      ${dd ? ligne('− Débit différé à venir', 'data-v="dd"') : ''}
+      ${ligne('Stock réel', 'data-v="reel"', '—', 'forte')}
+      ${ligne(`Stock Envelop<small>début ${euros(p.stockDebut)} ${p.resultat < 0 ? '−' : '+'} résultat ${euros(Math.abs(p.resultat))}</small>`, '', euros(p.stockCalcule))}
+      ${ligne('Écart', 'data-v="ecart"', '—', 'forte')}
     </div>
-    <label class="champ" data-champ="reel" style="margin-top:16px"><span>Combien as-tu réellement aujourd'hui, tous comptes confondus ?</span><input name="reel" inputmode="decimal" placeholder="0,00" autocomplete="off"></label>
-    <label class="champ" data-champ="differe"><span>${LIBELLE_DIFFERE}</span><input name="differe" inputmode="decimal" placeholder="0,00" value="${enCentimesTexte(b.dernierDiffere || 0)}" autocomplete="off"></label>
-    <p class="aide" style="margin-top:-6px">${AIDE_DIFFERE}</p>
     <label class="coche"><input type="checkbox" name="passer"> Je ne vérifie pas ce mois-ci</label>
     <div class="verdict" data-verdict hidden></div>
     <p class="aide">${nomMois(p.mois)} passera en lecture seule. ${nbRec} opération${nbRec > 1 ? 's' : ''} récurrente${nbRec > 1 ? 's' : ''} ${nbRec > 1 ? 'seront reportées' : 'sera reportée'}, et chaque enveloppe garde sa 🌰.</p>
@@ -797,40 +786,47 @@ function fenetreBascule(b) {
     const reel = f.querySelector('[name=reel]');
     const differeInput = f.querySelector('[name=differe]');
     const passer = f.querySelector('[name=passer]');
+    const calcul = f.querySelector('.calcul-stock');
+    const afficher = (cle, v, opts) => { const el = f.querySelector(`[data-v="${cle}"]`); if (el) el.textContent = v == null ? '—' : euros(v, opts); };
     let stockReel = null;
     let differe = 0;
     const maj = () => {
       reel.disabled = passer.checked;
-      differeInput.disabled = passer.checked;
+      if (differeInput) differeInput.disabled = passer.checked;
+      calcul.hidden = passer.checked;
+      valider.textContent = 'Basculer';
+      annuler.textContent = 'Annuler';
       if (passer.checked) {
         stockReel = null;
         verdict.hidden = true;
         valider.disabled = false;
-        valider.textContent = 'Basculer';
-        annuler.textContent = 'Annuler';
         return;
       }
       const v = reel.value.trim() === '' ? null : C.lireMontant(reel.value);
-      const d = differeInput.value.trim() === '' ? 0 : C.lireMontant(differeInput.value);
-      differeInput.closest('.champ').classList.toggle('erreur', d == null);
+      // Le débit différé n'est jamais prérempli : il doit être saisi (0 accepté).
+      const d = !differeInput ? 0 : differeInput.value.trim() === '' ? null : C.lireMontant(differeInput.value);
+      differeInput?.closest('.champ').classList.toggle('erreur', differeInput.value.trim() !== '' && d == null);
       stockReel = v;
       differe = Math.abs(d ?? 0);
-      valider.disabled = v == null || d == null;
-      if (v == null || d == null) { verdict.hidden = true; return; }
+      afficher('comptes', v);
+      afficher('dd', d == null ? null : -differe);
+      const pret = v != null && d != null;
+      afficher('reel', pret ? v - differe : null);
+      valider.disabled = !pret;
+      if (!pret) { afficher('ecart', null); verdict.hidden = true; return; }
       const ecart = v - differe - p.stockCalcule;
-      verdictEcart(verdict, ecart, { apres: 'Si tu bascules quand même, l\'écart sera inscrit dans le Surplus.' });
-      valider.textContent = ecart ? 'Basculer quand même' : 'Basculer';
-      annuler.textContent = ecart ? 'Corriger d\'abord' : 'Annuler';
+      afficher('ecart', ecart, { signe: true });
+      verdictEcart(verdict, ecart, { apres: `Si tu bascules quand même, l'écart va dans le Surplus : ${nomMois(p.suivant).toLowerCase()} partira de ton stock réel.` });
+      if (ecart) { valider.textContent = 'Basculer quand même'; annuler.textContent = 'Corriger d\'abord'; }
     };
     reel.addEventListener('input', maj);
-    differeInput.addEventListener('input', maj);
+    differeInput?.addEventListener('input', maj);
     passer.addEventListener('change', maj);
     setTimeout(() => reel.focus(), 60);
     f.addEventListener('click', (ev) => {
       const a = ev.target.closest('[data-b]')?.dataset.b;
       if (a === 'annuler') return fermer();
       if (a !== 'valider' || valider.disabled) return;
-      if (!passer.checked) S.modifier(() => { b.dernierDiffere = differe; });
       S.basculer(b, { stockReel: passer.checked ? null : stockReel, differe: passer.checked ? 0 : differe });
       fermer();
       aller(`#/b/${b.id}`);
@@ -1326,7 +1322,6 @@ app.addEventListener('click', (ev) => {
     case 'menu-base': return fenetreBase(b);
     case 'menu-mois': return fenetreMenu(b);
     case 'bascule': return fenetreBascule(b);
-    case 'recaler': return fenetreRecalage(b);
     case 'recalage': return supprimerRecalage(b, b.operations.find((o) => o.id === id));
     case 'nouvelle-enveloppe': return fenetreEnveloppe(b, null);
     case 'modifier-enveloppe': return fenetreEnveloppe(b, id);
