@@ -203,7 +203,7 @@ function vueMois(b, mois) {
         ${ligneS('Incompressibles', euros(r.incompressible), { signe: '− ' })}
         ${ligneS('Dépenses', euros(r.depenses), { signe: '− ' })}
         ${ligneS('Résultat', `<b class="${negClass(r.resultat)}">${euros(r.resultat, { signe: true })}</b>`, { classe: 'forte' })}
-        <h3 class="bloc-titre">Stock</h3>
+        <h3 class="bloc-titre titre-action">Stock${passe ? '' : '<button class="mini" data-action="recaler">Recaler</button>'}</h3>
         ${ligneS('Début du mois', euros(r.stockDebut))}
         ${ligneS('Résultat', euros(r.resultat, { signe: true }))}
         ${r.ecart ? ligneS('Écart constaté', euros(r.ecart, { signe: true })) : ''}
@@ -254,6 +254,9 @@ function ligneOperation(b, o, modifiable) {
     titre = `Virement ${autre}`;
     detail = [jourCourt(o.date), o.libelle].filter(Boolean).join(' · ');
     classe += ' montant-virement';
+  } else if (o.recalage) {
+    titre = 'Recalage du stock';
+    detail = `${jourCourt(o.date)} · comptes ${euros(o.recalage.reel)}${o.recalage.differe ? ` − en-cours ${euros(o.recalage.differe)}` : ''}`;
   } else if (o.ecart) {
     titre = 'Écart constaté';
     detail = `${jourCourt(o.date)} · contrôle du stock`;
@@ -261,8 +264,8 @@ function ligneOperation(b, o, modifiable) {
     detail = `${jourCourt(o.date)} · enveloppe supprimée`;
   }
   const badges = `${o.pause ? '<span class="badge pause">En pause</span>' : ''}${o.recurrente ? '<span class="badge recurrente">Récurrente</span>' : ''}`;
-  const balise = modifiable && !o.ecart && !o.reprise ? 'button' : 'div';
-  return `<${balise} class="ligne${o.pause ? ' en-pause' : ''}" ${balise === 'button' ? `data-action="modifier-op" data-id="${o.id}"` : ''}>
+  const balise = modifiable && (o.recalage || (!o.ecart && !o.reprise)) ? 'button' : 'div';
+  return `<${balise} class="ligne${o.pause ? ' en-pause' : ''}" ${balise === 'button' ? `data-action="${o.recalage ? 'recalage' : 'modifier-op'}" data-id="${o.id}"` : ''}>
       <span class="ligne-corps"><div class="ligne-nom">${esc(titre)}</div>
         <div class="ligne-detail">${detail ? `<span>${esc(detail)}</span>` : ''}${badges}</div></span>
       <span class="ligne-montant ${classe}">${euros(o.montant, { signe: true })}</span>
@@ -624,7 +627,8 @@ function fenetreBase(b) {
     </div>
     ${nouvelle ? `<label class="champ"><span>Premier mois</span><input name="mois" type="month" value="${m}"></label>
       <label class="champ" data-champ="stock"><span>Combien as-tu en tout ? (tous comptes confondus)</span><input name="stock" inputmode="decimal" placeholder="0,00"></label>
-      <p class="aide">C'est ton stock de départ. Il commence dans l'enveloppe Surplus ; tu en donneras une part à tes enveloppes en les créant.</p>` : ''}
+      <label class="champ" data-champ="differe"><span>${LIBELLE_DIFFERE}</span><input name="differe" inputmode="decimal" placeholder="0,00"></label>
+      <p class="aide">${AIDE_DIFFERE} Ce qui reste est ton stock de départ : il commence dans l'enveloppe Surplus ; tu en donneras une part à tes enveloppes en les créant.</p>` : ''}
     <div class="actions">
       ${nouvelle ? '<button class="btn btn-second" data-action-f="annuler">Annuler</button>' : '<button class="btn btn-danger" data-action-f="supprimer">Supprimer</button>'}
       <button class="btn btn-principal" data-action-f="enregistrer">Enregistrer</button>
@@ -648,7 +652,9 @@ function fenetreBase(b) {
       if (nouvelle) {
         const stock = C.lireMontant(f.querySelector('[name=stock]').value || '0');
         if (stock == null) { f.querySelector('[data-champ=stock]').classList.add('erreur'); return; }
-        const nb = S.creerBase({ nom, icone, mois: f.querySelector('[name=mois]').value || m, stock });
+        const differe = C.lireMontant(f.querySelector('[name=differe]').value || '0');
+        if (differe == null) { f.querySelector('[data-champ=differe]').classList.add('erreur'); return; }
+        const nb = S.creerBase({ nom, icone, mois: f.querySelector('[name=mois]').value || m, stock, differe: Math.abs(differe) });
         fermer();
         aller(`#/b/${nb.id}`);
       } else {
@@ -688,6 +694,83 @@ function fenetreMenu(b) {
   });
 }
 
+// En-cours carte : ce que la banque prélèvera encore pour des achats déjà faits.
+const LIBELLE_DIFFERE = 'Dont achats carte pas encore prélevés (en-cours carte)';
+const AIDE_DIFFERE = 'Avec une carte à débit différé, ton solde n\'a pas encore baissé de tes derniers achats. Recopie le montant « en-cours carte » (ou « opérations à venir ») affiché par ta banque : Envelop le retire du solde avant de comparer. Ainsi le décalage de la banque ne compte plus.';
+
+function verdictEcart(verdict, ecart, { apres }) {
+  verdict.hidden = false;
+  if (ecart === 0) {
+    verdict.className = 'verdict ok';
+    verdict.innerHTML = '<b>Parfait.</b> Tes saisies reflètent exactement la réalité de tes comptes.';
+  } else if (ecart > 0) {
+    verdict.className = 'verdict plus';
+    verdict.innerHTML = `<b>Tu as ${euros(ecart)} de plus que prévu.</b> Un revenu ou un remboursement non saisi ? Ou des achats comptés deux fois (saisis ici et déjà retirés du solde) ? ${apres}`;
+  } else {
+    verdict.className = 'verdict moins';
+    verdict.innerHTML = `<b>Il manque ${euros(-ecart)}.</b> Une dépense non saisie ? Ou un en-cours carte oublié ? ${apres}`;
+  }
+}
+
+// Recalage : vérifier le stock à tout moment et inscrire l'écart dans le Surplus.
+function fenetreRecalage(b) {
+  const m = S.moisCourant(b);
+  const calcule = C.calculMois(b, m).stock;
+  ouvrir(`
+    <h2>Recaler mon stock</h2>
+    <div class="synthese" style="padding:0">
+      <div class="synthese-ligne forte"><span>Stock calculé par Envelop</span><span>${euros(calcule)}</span></div>
+    </div>
+    <label class="champ" data-champ="reel" style="margin-top:16px"><span>Combien as-tu sur tes comptes en ce moment, tous comptes confondus ?</span><input name="reel" inputmode="decimal" placeholder="0,00" autocomplete="off"></label>
+    <label class="champ" data-champ="differe"><span>${LIBELLE_DIFFERE}</span><input name="differe" inputmode="decimal" placeholder="0,00" value="${enCentimesTexte(b.dernierDiffere || 0)}" autocomplete="off"></label>
+    <p class="aide" style="margin-top:-6px">${AIDE_DIFFERE}</p>
+    <div class="verdict" data-verdict hidden></div>
+    <div class="actions">
+      <button class="btn btn-second" data-b="annuler">Annuler</button>
+      <button class="btn btn-principal" data-b="valider" disabled>Recaler</button>
+    </div>`, (f) => {
+    const valider = f.querySelector('[data-b=valider]');
+    const verdict = f.querySelector('[data-verdict]');
+    const reel = f.querySelector('[name=reel]');
+    const differeInput = f.querySelector('[name=differe]');
+    let v = null;
+    let d = 0;
+    const maj = () => {
+      v = reel.value.trim() === '' ? null : C.lireMontant(reel.value);
+      const dd = differeInput.value.trim() === '' ? 0 : C.lireMontant(differeInput.value);
+      differeInput.closest('.champ').classList.toggle('erreur', dd == null);
+      d = Math.abs(dd ?? 0);
+      valider.disabled = v == null || dd == null;
+      if (valider.disabled) { verdict.hidden = true; return; }
+      const ecart = v - d - calcule;
+      verdictEcart(verdict, ecart, { apres: 'Tu peux corriger tes saisies d\'abord, ou recaler : l\'écart sera inscrit dans le Surplus et le stock sera juste à partir d\'aujourd\'hui.' });
+      valider.textContent = ecart ? 'Recaler' : 'OK';
+    };
+    reel.addEventListener('input', maj);
+    differeInput.addEventListener('input', maj);
+    setTimeout(() => reel.focus(), 60);
+    f.addEventListener('click', (ev) => {
+      const a = ev.target.closest('[data-b]')?.dataset.b;
+      if (a === 'annuler') return fermer();
+      if (a !== 'valider' || valider.disabled) return;
+      const ecart = S.recalerStock(b, { reel: v, differe: d });
+      fermer();
+      route();
+      toast(ecart ? `Stock recalé (${euros(ecart, { signe: true })} dans le Surplus).` : 'Stock vérifié : aucun écart.');
+    });
+  });
+}
+
+async function supprimerRecalage(b, o) {
+  const r = o.recalage;
+  const ok = await confirmer({
+    titre: 'Supprimer ce recalage ?',
+    texte: `Le ${jourCourt(o.date)} : comptes ${euros(r.reel)}${r.differe ? `, en-cours carte ${euros(r.differe)}` : ''}, stock calculé ${euros(r.calcule)} → écart ${euros(o.montant, { signe: true })}. En le supprimant, le stock revient au calcul de tes seules saisies.`,
+    bouton: 'Supprimer',
+  });
+  if (ok) { S.supprimerOperation(b, o.id); route(); }
+}
+
 function fenetreBascule(b) {
   const p = BA.preparer(b);
   const nbRec = p.recurrentes.length;
@@ -699,8 +782,8 @@ function fenetreBascule(b) {
       <div class="synthese-ligne forte"><span>Stock calculé</span><span>${euros(p.stockCalcule)}</span></div>
     </div>
     <label class="champ" data-champ="reel" style="margin-top:16px"><span>Combien as-tu réellement aujourd'hui, tous comptes confondus ?</span><input name="reel" inputmode="decimal" placeholder="0,00" autocomplete="off"></label>
-    <label class="champ" data-champ="differe"><span>Dont débit différé pas encore prélevé (carte à débit différé)</span><input name="differe" inputmode="decimal" placeholder="0,00" value="${enCentimesTexte(b.dernierDiffere || 0)}" autocomplete="off"></label>
-    <p class="aide" style="margin-top:-6px">Tes achats à la carte de ce mois sont déjà saisis, mais la banque ne les prélèvera qu'au début du mois prochain : ils sont retirés du solde avant de comparer.</p>
+    <label class="champ" data-champ="differe"><span>${LIBELLE_DIFFERE}</span><input name="differe" inputmode="decimal" placeholder="0,00" value="${enCentimesTexte(b.dernierDiffere || 0)}" autocomplete="off"></label>
+    <p class="aide" style="margin-top:-6px">${AIDE_DIFFERE}</p>
     <label class="coche"><input type="checkbox" name="passer"> Je ne vérifie pas ce mois-ci</label>
     <div class="verdict" data-verdict hidden></div>
     <p class="aide">${nomMois(p.mois)} passera en lecture seule. ${nbRec} opération${nbRec > 1 ? 's' : ''} récurrente${nbRec > 1 ? 's' : ''} ${nbRec > 1 ? 'seront reportées' : 'sera reportée'}, et chaque enveloppe garde sa 🌰.</p>
@@ -735,23 +818,9 @@ function fenetreBascule(b) {
       valider.disabled = v == null || d == null;
       if (v == null || d == null) { verdict.hidden = true; return; }
       const ecart = v - differe - p.stockCalcule;
-      verdict.hidden = false;
-      if (ecart === 0) {
-        verdict.className = 'verdict ok';
-        verdict.innerHTML = '<b>Parfait.</b> Tes saisies reflètent exactement la réalité de tes comptes.';
-        valider.textContent = 'Basculer';
-        annuler.textContent = 'Annuler';
-      } else if (ecart > 0) {
-        verdict.className = 'verdict plus';
-        verdict.innerHTML = `<b>Tu as ${euros(ecart)} de plus que prévu.</b> Plutôt bon signe, mais quelque chose t'échappe : un revenu ou un remboursement non saisi ? Si tu bascules quand même, l'écart sera inscrit dans le Surplus.`;
-        valider.textContent = 'Basculer quand même';
-        annuler.textContent = 'Corriger d\'abord';
-      } else {
-        verdict.className = 'verdict moins';
-        verdict.innerHTML = `<b>Il manque ${euros(-ecart)}.</b> Une dépense n'a sans doute pas été saisie. Si elle revient chaque mois, ajoute-la aux charges fixes ; si elle est ponctuelle, ajoute-la comme opération du mois. Si tu bascules quand même, l'écart sera inscrit dans le Surplus.`;
-        valider.textContent = 'Basculer quand même';
-        annuler.textContent = 'Corriger d\'abord';
-      }
+      verdictEcart(verdict, ecart, { apres: 'Si tu bascules quand même, l\'écart sera inscrit dans le Surplus.' });
+      valider.textContent = ecart ? 'Basculer quand même' : 'Basculer';
+      annuler.textContent = ecart ? 'Corriger d\'abord' : 'Annuler';
     };
     reel.addEventListener('input', maj);
     differeInput.addEventListener('input', maj);
@@ -1257,6 +1326,8 @@ app.addEventListener('click', (ev) => {
     case 'menu-base': return fenetreBase(b);
     case 'menu-mois': return fenetreMenu(b);
     case 'bascule': return fenetreBascule(b);
+    case 'recaler': return fenetreRecalage(b);
+    case 'recalage': return supprimerRecalage(b, b.operations.find((o) => o.id === id));
     case 'nouvelle-enveloppe': return fenetreEnveloppe(b, null);
     case 'modifier-enveloppe': return fenetreEnveloppe(b, id);
     case 'nouvelle-op': return fenetreOperation(b, { cible, mois: el.dataset.mois });

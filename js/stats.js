@@ -160,7 +160,10 @@ export function vueStats(app, b, barre) {
   const courant = b.mois[b.mois.length - 1];
   const calculs = new Map(b.mois.map((m) => [m, C.calculMois(b, m)]));
   const parMois = b.mois.map((m) => ({ m, r: calculs.get(m) }));
-  const controles = b.mois.filter((m) => b.controles?.[m]).map((m) => ({ m, v: b.controles[m].ecart }));
+  // Écarts avec la banque : contrôles de bascule et recalages en cours de mois.
+  const controles = b.mois
+    .filter((m) => b.controles?.[m] || b.operations.some((o) => o.mois === m && o.recalage))
+    .map((m) => ({ m, v: b.operations.filter((o) => o.mois === m && o.ecart).reduce((t, o) => t + o.montant, 0) }));
   const envs = [...b.enveloppes].sort((x, y) => x.ordre - y.ordre).map((e) => statsEnveloppe(b, e, calculs)).filter((s) => s.mois.length);
   const actives = envs.filter((s) => C.enveloppeActive(s.env, courant));
   const supprimees = envs.filter((s) => !C.enveloppeActive(s.env, courant));
