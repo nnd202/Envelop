@@ -1,6 +1,6 @@
 // Hors ligne : réseau d'abord, cache en secours (même principe que Geoquiz).
 // Tout nouveau fichier de l'appli doit être ajouté à CORE (vérifié par tools/check.mjs).
-const CACHE = 'envelop-v19';
+const CACHE = 'envelop-v20';
 const CORE = [
   './',
   'index.html',
@@ -19,7 +19,7 @@ const CORE = [
 ];
 
 self.addEventListener('install', (e) => {
-  e.waitUntil(caches.open(CACHE).then((c) => c.addAll(CORE)).then(() => self.skipWaiting()));
+  e.waitUntil(caches.open(CACHE).then((c) => c.addAll(CORE.map((u) => new Request(u, { cache: 'reload' })))).then(() => self.skipWaiting()));
 });
 
 self.addEventListener('activate', (e) => {
@@ -33,7 +33,9 @@ self.addEventListener('activate', (e) => {
 self.addEventListener('fetch', (e) => {
   if (e.request.method !== 'GET' || !e.request.url.startsWith(self.location.origin)) return;
   e.respondWith(
-    fetch(e.request)
+    // no-cache : toujours redemander au serveur (sans attendre l'expiration du cache du navigateur),
+    // pour qu'une mise à jour arrive dès la réouverture.
+    fetch(e.request.url, { cache: 'no-cache', credentials: 'same-origin' })
       .then((rep) => {
         const copie = rep.clone();
         caches.open(CACHE).then((c) => c.put(e.request, copie));
