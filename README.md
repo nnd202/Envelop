@@ -15,7 +15,7 @@ Web app personnelle de budget par enveloppes : on saisit les dépenses, l'appli 
 
 ## Données
 
-Aucune donnée n'est envoyée nulle part : tout reste dans le navigateur de l'appareil, sans chiffrement ; l'ouverture de l'appli est protégée par un code à 6 chiffres (pavé mélangé). L'export, lui, est un fichier lisible et non chiffré : à ranger dans un stockage protégé (par exemple Proton Drive, chiffré de bout en bout). Le dépôt ne contient que le code et une base de démonstration inventée.
+Aucune donnée n'est envoyée nulle part : tout reste dans le navigateur de l'appareil, sans chiffrement ; l'ouverture de l'appli est protégée par un code à 6 chiffres (pavé mélangé). L'export, lui, est un fichier lisible et non chiffré : à ranger dans un stockage protégé (par exemple Proton Drive, chiffré de bout en bout). Le dépôt ne contient que le code, aucune donnée.
 
 ## Développement
 

@@ -104,7 +104,6 @@ function vueAccueil() {
       <div class="ligne-detail">${nomMois(m)} · ${n} enveloppe${n > 1 ? 's' : ''}</div></span>
       <span class="chevron">${ICONES.chevron}</span></a>`;
   }).join('');
-  const aDemo = liste.some((b) => b.nom === 'Démo');
   app.innerHTML = `
     <header class="entete"><h1><span class="sur-titre">Envelop</span>Mes budgets</h1>
       <button class="btn-icone" data-action="reglages" aria-label="Réglages">${ICONES.reglages}</button></header>
@@ -113,7 +112,6 @@ function vueAccueil() {
       <div class="liste">${lignes || '<div class="vide">Aucune base pour l\'instant.<br>Crée ta première base de budget.</div>'}
       <button class="ajouter" data-action="nouvelle-base">${ICONES.plus} Nouvelle base</button></div>
     </section>
-    ${aDemo ? '' : '<button class="btn btn-second btn-large" data-action="demo">Essayer avec une base de démo</button>'}
     <p class="aide sur-fond" style="margin-top:16px;text-align:center">Tes données restent sur ce téléphone. Pense à les exporter chaque mois.</p>`;
 }
 
@@ -1318,7 +1316,6 @@ app.addEventListener('click', (ev) => {
     case 'plus-tard': S.modifier((e) => { e.reglages.rappelApres = new Date(Date.now() + 864e5).toISOString(); }); return route();
     case 'corriger': return demarrerCorrection(b, el.dataset.mois);
     case 'fin-correction': return fenetreFinCorrection(b);
-    case 'demo': { const d = S.creerDemo(); return aller(`#/b/${d.id}`); }
     case 'menu-base': return fenetreBase(b);
     case 'menu-mois': return fenetreMenu(b);
     case 'bascule': return fenetreBascule(b);

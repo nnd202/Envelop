@@ -457,37 +457,6 @@ export function enregistrerVirement(b, v) {
   modifier(() => ajouterVirement(b, v));
 }
 
-// --- Démo ----------------------------------------------------------------------
-// Données inventées, pour essayer l'appli sans rien saisir.
-
-export function creerDemo() {
-  const m = moisDe(new Date());
-  const b = creerBase({ nom: 'Démo', icone: '🧪', mois: m, stock: 320000 });
-  const jour = (j) => `${m}-${String(j).padStart(2, '0')}`;
-  const fixes = [
-    ['revenu', 'Salaire', 190000], ['charge', 'Loyer', 65000], ['charge', 'Électricité', 4500],
-    ['charge', 'Box internet', 2999], ['charge', 'Téléphone', 1299], ['charge', 'Streaming', 1099, true],
-  ];
-  for (const [cible, libelle, montant, pause] of fixes) {
-    enregistrerOperation(b, { mois: m, cible, date: jour(1), libelle, montant, pause: !!pause, recurrente: true });
-  }
-  const envs = [
-    ['🛒', 'Courses', 32000, 18000, [[3, -4210], [9, -5675], [17, -3890]]],
-    ['⛽', 'Carburant', 9000, 9500, [[12, -6150]]],
-    ['🎉', 'Sorties', 12000, 30000, [[6, -2800], [14, -9450]]],
-    ['🎁', 'Cadeaux', 4000, 0, []],
-    ['🚗', 'Voiture', 5000, 40000, [[11, -50000]]],
-    ['👕', 'Vêtements', 5000, 6000, [[19, -2390]]],
-  ];
-  for (const [icone, nom, pl, depart, ops] of envs) {
-    const env = creerEnveloppe(b, { nom, icone, plafond: pl, depart, flechee: nom === 'Voiture' });
-    for (const [j, montant] of ops) enregistrerOperation(b, { mois: m, cible: env.id, date: jour(j), libelle: '', montant, pause: false, recurrente: false });
-  }
-  const voiture = b.enveloppes.find((e) => e.nom === 'Voiture');
-  enregistrerVirement(b, { depuis: C.surplusDe(b).id, vers: voiture.id, montant: 5000, date: jour(20), mois: m, libelle: 'Renflouer la voiture' });
-  return b;
-}
-
 // --- Bascule de mois -----------------------------------------------------------
 
 // Débit différé demandé à la bascule : carte active, ou dernière bascule après désactivation.
